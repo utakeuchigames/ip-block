@@ -3,7 +3,7 @@
  * Plugin Name: IP Block & Rate Limiter Manager
  * Plugin URI:  https://github.com/utakeuchigames/ip-block
  * Description: 不正アクセスや連続アクセスからの自動ブロック、許可・拒否IPの管理を提供するセキュリティプラグインです。
- * Version:     1.1.2
+ * Version:     1.1.3
  * Requires at least: 7.0
  * Tested up to: 7.1.4
  * Author:      utakeuchigames
@@ -250,6 +250,139 @@ if (!function_exists('parse_env_file_rules')) {
             $rules[] = $trimmed;
         }
         return $rules;
+    }
+}
+
+/**
+ * 配列入力（input[]）から有効なルール行を正規化して保存する共通関数
+ */
+if (!function_exists('ip_block_save_rule_list')) {
+    function ip_block_save_rule_list($filepath, $raw_items) {
+        if (!is_array($raw_items)) {
+            $raw_items = [];
+        }
+        $rules = [];
+        foreach ($raw_items as $item) {
+            $t = trim(wp_unslash((string)$item));
+            if ($t === '' || strpos($t, '<?php') !== false || strpos($t, 'exit') !== false) {
+                continue;
+            }
+            $rules[] = $t;
+        }
+        $rules = array_values(array_unique($rules));
+        $final_content = "<?php exit; ?>\n" . (empty($rules) ? "" : implode("\n", $rules) . "\n");
+        file_put_contents($filepath, $final_content, LOCK_EX);
+    }
+}
+
+/**
+ * + / ✖︎ で増殖する input リストのUIとJSを描画する共通関数
+ */
+if (!function_exists('ip_block_render_repeater_inputs')) {
+    function ip_block_render_repeater_inputs($input_name, $items, $placeholder = '') {
+        if (empty($items)) {
+            $items = [''];
+        }
+        $container_id = 'ip-block-repeater-' . sanitize_html_class($input_name);
+        $add_btn_id = 'ip-block-add-' . sanitize_html_class($input_name);
+        ?>
+        <style>
+            .ip-block-repeater-list {
+                display: flex;
+                flex-direction: column;
+                gap: 8px;
+                max-width: 560px;
+                margin-top: 10px;
+            }
+            .ip-block-repeater-row {
+                display: flex;
+                align-items: center;
+                gap: 6px;
+            }
+            .ip-block-repeater-row input[type="text"] {
+                flex: 1;
+                font-family: monospace;
+            }
+            .ip-block-remove-btn {
+                min-width: 34px;
+                height: 30px;
+                line-height: 1;
+                padding: 0 8px;
+                cursor: pointer;
+            }
+            .ip-block-repeater-actions {
+                margin-top: 10px;
+            }
+        </style>
+        <div id="<?php echo esc_attr($container_id); ?>" class="ip-block-repeater-list" data-name="<?php echo esc_attr($input_name); ?>" data-placeholder="<?php echo esc_attr($placeholder); ?>">
+            <?php foreach ($items as $val): ?>
+                <div class="ip-block-repeater-row">
+                    <input type="text" name="<?php echo esc_attr($input_name); ?>[]" value="<?php echo esc_attr($val); ?>" placeholder="<?php echo esc_attr($placeholder); ?>" class="regular-text">
+                    <button type="button" class="button ip-block-remove-btn" title="この項目を削除">✖︎</button>
+                </div>
+            <?php endforeach; ?>
+        </div>
+        <div class="ip-block-repeater-actions">
+            <button type="button" id="<?php echo esc_attr($add_btn_id); ?>" class="button button-secondary">＋ 追加</button>
+        </div>
+        <script>
+        (function() {
+            const listEl = document.getElementById(<?php echo wp_json_encode($container_id); ?>);
+            const addBtn = document.getElementById(<?php echo wp_json_encode($add_btn_id); ?>);
+            if (!listEl || !addBtn) return;
+
+            const inputName = listEl.getAttribute('data-name');
+            const placeholder = listEl.getAttribute('data-placeholder') || '';
+
+            function createRow(value = '') {
+                const row = document.createElement('div');
+                row.className = 'ip-block-repeater-row';
+
+                const input = document.createElement('input');
+                input.type = 'text';
+                input.name = inputName + '[]';
+                input.value = value;
+                input.placeholder = placeholder;
+                input.className = 'regular-text';
+
+                const removeBtn = document.createElement('button');
+                removeBtn.type = 'button';
+                removeBtn.className = 'button ip-block-remove-btn';
+                removeBtn.title = 'この項目を削除';
+                removeBtn.textContent = '✖︎';
+
+                row.appendChild(input);
+                row.appendChild(removeBtn);
+                return row;
+            }
+
+            addBtn.addEventListener('click', function() {
+                const newRow = createRow('');
+                listEl.appendChild(newRow);
+                const newInput = newRow.querySelector('input[type="text"]');
+                if (newInput) newInput.focus();
+            });
+
+            listEl.addEventListener('click', function(e) {
+                const btn = e.target.closest('.ip-block-remove-btn');
+                if (!btn) return;
+                const row = btn.closest('.ip-block-repeater-row');
+                if (!row) return;
+
+                const rows = listEl.querySelectorAll('.ip-block-repeater-row');
+                if (rows.length > 1) {
+                    row.remove();
+                } else {
+                    const input = row.querySelector('input[type="text"]');
+                    if (input) {
+                        input.value = '';
+                        input.focus();
+                    }
+                }
+            });
+        })();
+        </script>
+        <?php
     }
 }
 
@@ -1072,30 +1205,19 @@ if (!function_exists('ip_block_blacklist_page_html')) {
 
         if (isset($_POST['ip_block_submit'])) {
             check_admin_referer('ip_block_blacklist_nonce');
-            if (isset($_POST['block_content'])) {
-                $raw_content = wp_unslash($_POST['block_content']);
-                $rules = [];
-                foreach (explode("\n", $raw_content) as $line) {
-                    $t = trim($line);
-                    if ($t !== '' && strpos($t, '<?php') === false && strpos($t, 'exit') === false) {
-                        $rules[] = $t;
-                    }
-                }
-                $final_content = "<?php exit; ?>\n" . (empty($rules) ? "" : implode("\n", $rules) . "\n");
-                file_put_contents($blockFile, $final_content, LOCK_EX);
-                ip_block_purge_blocked_from_history();
-                echo '<div class="updated"><p><strong>ブロック済みIP一覧を保存しました！</strong></p></div>';
-            }
+            $items = isset($_POST['block_items']) ? (array)$_POST['block_items'] : [];
+            ip_block_save_rule_list($blockFile, $items);
+            ip_block_purge_blocked_from_history();
+            echo '<div class="updated"><p><strong>ブロック済みIP一覧を保存しました！</strong></p></div>';
         }
         $block_rules = parse_env_file_rules($blockFile);
-        $block_data = implode("\n", $block_rules);
         ?>
         <div class="wrap">
             <h1>🚫 ブロック済みIP一覧</h1>
-            <p class="description">ここに記載されているIPアドレスからのアクセスはすべて拒否されます。1行に1つずつ入力してください（例：<code>192.0.2.1</code> または <code>192.0.2.0/24</code>）。解除したい場合は該当の行を削除して保存してください。</p>
+            <p class="description">ここに記載されているIPアドレスからのアクセスはすべて拒否されます（例：<code>192.0.2.1</code> または <code>192.0.2.0/24</code>）。「＋ 追加」で入力欄を増やし、「✖︎」で削除できます。</p>
             <form method="post" action="">
                 <?php wp_nonce_field('ip_block_blacklist_nonce'); ?>
-                <textarea name="block_content" rows="12" style="width: 100%; font-family: monospace;"><?php echo esc_textarea($block_data); ?></textarea>
+                <?php ip_block_render_repeater_inputs('block_items', $block_rules, '例: 192.0.2.1 または 192.0.2.0/24'); ?>
                 <p style="margin-top: 15px;">
                     <?php submit_button('変更を保存する', 'primary', 'ip_block_submit', false); ?>
                 </p>
@@ -1113,29 +1235,18 @@ if (!function_exists('ip_block_whitelist_page_html')) {
 
         if (isset($_POST['ip_block_submit'])) {
             check_admin_referer('ip_block_whitelist_nonce');
-            if (isset($_POST['white_content'])) {
-                $raw_content = wp_unslash($_POST['white_content']);
-                $rules = [];
-                foreach (explode("\n", $raw_content) as $line) {
-                    $t = trim($line);
-                    if ($t !== '' && strpos($t, '<?php') === false && strpos($t, 'exit') === false) {
-                        $rules[] = $t;
-                    }
-                }
-                $final_content = "<?php exit; ?>\n" . (empty($rules) ? "" : implode("\n", $rules) . "\n");
-                file_put_contents($whiteFile, $final_content, LOCK_EX);
-                echo '<div class="updated"><p><strong>許可するIP一覧を保存しました！</strong></p></div>';
-            }
+            $items = isset($_POST['white_items']) ? (array)$_POST['white_items'] : [];
+            ip_block_save_rule_list($whiteFile, $items);
+            echo '<div class="updated"><p><strong>許可するIP一覧を保存しました！</strong></p></div>';
         }
         $white_rules = parse_env_file_rules($whiteFile);
-        $white_data = implode("\n", $white_rules);
         ?>
         <div class="wrap">
             <h1>⚪ 許可するIP一覧</h1>
-            <p class="description">ここに記載されているIPアドレスは自動ブロックの対象外となり、常にアクセスが許可されます。ご自身の自宅やオフィスのIPアドレスを登録しておくと誤ブロックを防げます（1行に1つずつ入力）。</p>
+            <p class="description">ここに記載されているIPアドレスは自動ブロックの対象外となり、常にアクセスが許可されます。「＋ 追加」で入力欄を増やし、「✖︎」で削除できます。</p>
             <form method="post" action="">
                 <?php wp_nonce_field('ip_block_whitelist_nonce'); ?>
-                <textarea name="white_content" rows="12" style="width: 100%; font-family: monospace;"><?php echo esc_textarea($white_data); ?></textarea>
+                <?php ip_block_render_repeater_inputs('white_items', $white_rules, '例: 203.0.113.10 または 203.0.113.0/24'); ?>
                 <p style="margin-top: 15px;">
                     <?php submit_button('変更を保存する', 'primary', 'ip_block_submit', false); ?>
                 </p>
@@ -1153,29 +1264,18 @@ if (!function_exists('ip_block_exceptions_page_html')) {
 
         if (isset($_POST['ip_block_submit'])) {
             check_admin_referer('ip_block_exceptions_nonce');
-            if (isset($_POST['exception_content'])) {
-                $raw_content = wp_unslash($_POST['exception_content']);
-                $rules = [];
-                foreach (explode("\n", $raw_content) as $line) {
-                    $t = trim($line);
-                    if ($t !== '' && strpos($t, '<?php') === false && strpos($t, 'exit') === false) {
-                        $rules[] = $t;
-                    }
-                }
-                $final_content = "<?php exit; ?>\n" . (empty($rules) ? "" : implode("\n", $rules) . "\n");
-                file_put_contents($exceptionFile, $final_content, LOCK_EX);
-                echo '<div class="updated"><p><strong>監視から除外するページ設定を保存しました！</strong></p></div>';
-            }
+            $items = isset($_POST['exception_items']) ? (array)$_POST['exception_items'] : [];
+            ip_block_save_rule_list($exceptionFile, $items);
+            echo '<div class="updated"><p><strong>監視から除外するページ設定を保存しました！</strong></p></div>';
         }
         $ex_rules = parse_env_file_rules($exceptionFile);
-        $exception_data = implode("\n", $ex_rules);
         ?>
         <div class="wrap">
             <h1>⏩ 監視から除外するページ</h1>
-            <p class="description">連続アクセス制限のカウント対象から外したいページやシステムのURLパスを指定します（例：<code>/wp-cron.php</code> や <code>/api/*</code>）。すでにブロック済みのIPからのアクセスは除外されません。</p>
+            <p class="description">連続アクセス制限のカウント対象から外したいページやシステムのURLパスを指定します（例：<code>/wp-cron.php</code> や <code>/api/*</code>）。「＋ 追加」で入力欄を増やし、「✖︎」で削除できます。</p>
             <form method="post" action="">
                 <?php wp_nonce_field('ip_block_exceptions_nonce'); ?>
-                <textarea name="exception_content" rows="12" style="width: 100%; font-family: monospace;"><?php echo esc_textarea($exception_data); ?></textarea>
+                <?php ip_block_render_repeater_inputs('exception_items', $ex_rules, '例: /wp-cron.php または /api/*'); ?>
                 <p style="margin-top: 15px;">
                     <?php submit_button('変更を保存する', 'primary', 'ip_block_submit', false); ?>
                 </p>
