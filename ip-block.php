@@ -3,7 +3,7 @@
  * Plugin Name: IP Block & Rate Limiter Manager
  * Plugin URI:  https://github.com/utakeuchigames/ip-block
  * Description: 高度なIPブロック、例外パス、レートリミット監視および管理画面機能を提供するセキュリティプラグインです。
- * Version:     1.0.7
+ * Version:     1.1.0
  * Requires at least: 7.0
  * Tested up to: 7.1.4
  * Author:      utakeuchigames
@@ -46,6 +46,22 @@ if (!file_exists(IP_BLOCK_DATA_DIR)) {
 }
 
 /**
+ * 現在のクライアントIPを取得する共通関数
+ */
+if (!function_exists('ip_block_get_client_ip')) {
+    function ip_block_get_client_ip($cloudflareMode = null) {
+        if ($cloudflareMode === null) {
+            $config = ip_block_get_config();
+            $cloudflareMode = $config['cloudflare_mode'];
+        }
+        if ($cloudflareMode && !empty($_SERVER['HTTP_CF_CONNECTING_IP'])) {
+            return $_SERVER['HTTP_CF_CONNECTING_IP'];
+        }
+        return $_SERVER['REMOTE_ADDR'] ?? '127.0.0.1';
+    }
+}
+
+/**
  * 設定ファイル(.php)から設定値を取得する関数
  */
 if (!function_exists('ip_block_get_config')) {
@@ -58,6 +74,8 @@ if (!function_exists('ip_block_get_config')) {
             'server_meip' => '',
             'login_limit_count' => 5,
             'mu_plugin_mode' => 0,
+            'xmlrpc_auto_block' => 1,
+            'rest_api_require_login' => 1,
         ];
 
         if (file_exists($configFile)) {
@@ -81,6 +99,10 @@ if (!function_exists('ip_block_get_config')) {
                         $config['login_limit_count'] = max(1, (int)$val);
                     } elseif ($key === 'mu_plugin_mode') {
                         $config['mu_plugin_mode'] = (int)$val;
+                    } elseif ($key === 'xmlrpc_auto_block') {
+                        $config['xmlrpc_auto_block'] = ((int)$val === 1) ? 1 : 0;
+                    } elseif ($key === 'rest_api_require_login') {
+                        $config['rest_api_require_login'] = ((int)$val === 1) ? 1 : 0;
                     }
                 }
             }
@@ -102,6 +124,8 @@ if (!function_exists('ip_block_save_config')) {
         $content .= "SERVER_MEIP=" . sanitize_text_field($config['server_meip']) . "\n";
         $content .= "LOGIN_LIMIT_COUNT=" . (int)$config['login_limit_count'] . "\n";
         $content .= "MU_PLUGIN_MODE=" . (int)$config['mu_plugin_mode'] . "\n";
+        $content .= "XMLRPC_AUTO_BLOCK=" . (int)$config['xmlrpc_auto_block'] . "\n";
+        $content .= "REST_API_REQUIRE_LOGIN=" . (int)$config['rest_api_require_login'] . "\n";
         file_put_contents($configFile, $content, LOCK_EX);
     }
 }
@@ -129,7 +153,7 @@ if (!function_exists('ip_block_get_server_meip')) {
 
         if (!is_wp_error($response)) {
             $body = trim(wp_remote_retrieve_body($response));
-            
+
             $json_data = json_decode($body, true);
             if (!$json_data) {
                 $fixed_body = str_replace("'", '"', $body);
@@ -181,7 +205,7 @@ if (!function_exists('ip_block_get_github_token')) {
 // 1. Plugin Update Checker (v5/v6対応) の組み込み
 if (file_exists(__DIR__ . '/plugin-update-checker/plugin-update-checker.php')) {
     require_once __DIR__ . '/plugin-update-checker/plugin-update-checker.php';
-    
+
     $github_token = ip_block_get_github_token();
 
     if (class_exists('YahnisElsts\PluginUpdateChecker\v5\PucFactory')) {
@@ -213,7 +237,7 @@ if (file_exists(__DIR__ . '/plugin-update-checker/plugin-update-checker.php')) {
 if (!function_exists('parse_env_file_rules')) {
     function parse_env_file_rules($filepath) {
         if (!file_exists($filepath)) return [];
-        
+
         $lines = file($filepath, FILE_IGNORE_NEW_LINES);
         if ($lines === false) return [];
 
@@ -270,7 +294,7 @@ if (!function_exists('check_white_list')) {
 
         $whiteFile = IP_BLOCK_DATA_DIR . '.white.php';
         $rules = parse_env_file_rules($whiteFile);
-        
+
         foreach ($rules as $range) {
             if (ip_in_cidr($ip, $range)) {
                 return true;
@@ -303,7 +327,7 @@ if (!function_exists('check_block_list')) {
     function check_block_list($ip) {
         $blockFile = IP_BLOCK_DATA_DIR . '.block.php';
         $rules = parse_env_file_rules($blockFile);
-        
+
         foreach ($rules as $range) {
             if (ip_in_cidr($ip, $range)) {
                 return true;
@@ -387,12 +411,48 @@ if (!function_exists('ip_block_remove_history_ip')) {
 }
 
 /**
- * ブロックリストへIPを追加して即終了する関数
+ * ブロックリストに入っているIP（および一致するIP）の履歴を .history.php から一括削除する関数
+ */
+if (!function_exists('ip_block_purge_blocked_from_history')) {
+    function ip_block_purge_blocked_from_history() {
+        $historyFile = IP_BLOCK_DATA_DIR . '.history.php';
+        if (!file_exists($historyFile)) return;
+
+        $lines = file($historyFile, FILE_IGNORE_NEW_LINES);
+        if ($lines === false) return;
+
+        $new_lines = ["<?php exit; ?>"];
+        $changed = false;
+
+        foreach ($lines as $line) {
+            $trimmed = trim($line);
+            if ($trimmed === '' || strpos($trimmed, '<?php') !== false || strpos($trimmed, 'exit') !== false) {
+                continue;
+            }
+            $parts = explode(' ', $trimmed, 4);
+            $ip = $parts[0] ?? '';
+            if ($ip !== '' && check_block_list($ip)) {
+                $changed = true;
+                continue;
+            }
+            $new_lines[] = $trimmed;
+        }
+
+        if ($changed) {
+            file_put_contents($historyFile, implode("\n", $new_lines) . "\n", LOCK_EX);
+        }
+    }
+}
+
+/**
+ * ブロックリストへIPを追加し、履歴からも削除して即終了する関数
  */
 if (!function_exists('addBlockedIp')) {
     function addBlockedIp($ip, $file) {
         ip_block_append_to_file($file, $ip);
         ip_block_remove_from_file(IP_BLOCK_DATA_DIR . '.white.php', $ip);
+        ip_block_remove_history_ip($ip);
+        ip_block_purge_blocked_from_history();
         http_response_code(403);
         exit;
     }
@@ -404,21 +464,18 @@ add_action('init', function() {
     if (!empty($accesscheck)) return;
 
     $config = ip_block_get_config();
-    $limitCount = $config['limit_count'];      
-    $timeWindow = $config['time_window'];      
+    $limitCount = $config['limit_count'];
+    $timeWindow = $config['time_window'];
     $cloudflareMode = $config['cloudflare_mode'];
 
-    if ($cloudflareMode && !empty($_SERVER['HTTP_CF_CONNECTING_IP'])) {
-        $clientIp = $_SERVER['HTTP_CF_CONNECTING_IP'];
-    } else {
-        $clientIp = $_SERVER['REMOTE_ADDR'] ?? '127.0.0.1';
-    }
+    $clientIp = ip_block_get_client_ip($cloudflareMode);
 
     if (check_white_list($clientIp)) {
         $accesscheck = true;
     }
 
     if (check_block_list($clientIp)) {
+        ip_block_remove_history_ip($clientIp);
         http_response_code(403);
         exit;
     }
@@ -428,7 +485,7 @@ add_action('init', function() {
     if (file_exists($exceptionFile)) {
         $exceptions = parse_env_file_rules($exceptionFile);
         $currentPath = $_SERVER['PHP_SELF'];
-        
+
         foreach ($exceptions as $exPattern) {
             $exPattern = trim($exPattern);
             if ($exPattern === '' || $exPattern[0] === '#') continue;
@@ -520,11 +577,67 @@ add_action('init', function() {
         $historyOutput[] = "{$ip} {$data['timestamp']} {$data['count']} {$data['lastfile']}";
     }
     file_put_contents($historyFile, implode("\n", $historyOutput) . "\n", LOCK_EX);
-    
+
     if (check_white_list($clientIp)) {
         return;
     }
     $accesscheck = true;
+});
+
+// --- 2.5. xmlrpc.php（叩いたらブロック＆403）と REST API（ログイン以外拒否） ---
+add_filter('xmlrpc_enabled', function($enabled) {
+    $config = ip_block_get_config();
+    $clientIp = ip_block_get_client_ip($config['cloudflare_mode']);
+    if (check_white_list($clientIp)) {
+        return $enabled;
+    }
+    if (!empty($config['xmlrpc_auto_block'])) {
+        ip_block_append_to_file(IP_BLOCK_DATA_DIR . '.block.php', $clientIp);
+        ip_block_remove_from_file(IP_BLOCK_DATA_DIR . '.white.php', $clientIp);
+        ip_block_remove_history_ip($clientIp);
+        ip_block_purge_blocked_from_history();
+    }
+    return false;
+}, 1);
+
+add_action('init', function() {
+    $config = ip_block_get_config();
+    $requestUri = $_SERVER['REQUEST_URI'] ?? '';
+    $phpSelf = $_SERVER['PHP_SELF'] ?? '';
+
+    if (stripos($requestUri, 'xmlrpc.php') !== false || stripos($phpSelf, 'xmlrpc.php') !== false) {
+        $clientIp = ip_block_get_client_ip($config['cloudflare_mode']);
+        if (check_white_list($clientIp)) {
+            return;
+        }
+        if (!empty($config['xmlrpc_auto_block'])) {
+            addBlockedIp($clientIp, IP_BLOCK_DATA_DIR . '.block.php');
+        }
+        http_response_code(403);
+        exit;
+    }
+}, 5);
+
+add_filter('rest_authentication_errors', function($result) {
+    if (!empty($result)) {
+        return $result;
+    }
+
+    $config = ip_block_get_config();
+    if (empty($config['rest_api_require_login'])) {
+        return $result;
+    }
+
+    $clientIp = ip_block_get_client_ip($config['cloudflare_mode']);
+    if (check_white_list($clientIp) || is_user_logged_in()) {
+        return $result;
+    }
+
+    return new WP_Error(
+        'rest_forbidden_login_required',
+        'REST API requires login.',
+        ['status' => 403]
+    );
 });
 
 // --- 3. ログイン失敗検知および成功時リセットのフック処理 ---
@@ -533,11 +646,7 @@ add_action('wp_login_failed', function($username) {
     $loginLimitCount = $config['login_limit_count'];
     $cloudflareMode = $config['cloudflare_mode'];
 
-    if ($cloudflareMode && !empty($_SERVER['HTTP_CF_CONNECTING_IP'])) {
-        $clientIp = $_SERVER['HTTP_CF_CONNECTING_IP'];
-    } else {
-        $clientIp = $_SERVER['REMOTE_ADDR'] ?? '127.0.0.1';
-    }
+    $clientIp = ip_block_get_client_ip($cloudflareMode);
 
     if (check_white_list($clientIp) || $clientIp === IP_BLOCK_SERVER_MEIP) {
         return;
@@ -572,6 +681,8 @@ add_action('wp_login_failed', function($username) {
     if ($failsData[$clientIp]['count'] >= $loginLimitCount) {
         ip_block_append_to_file(IP_BLOCK_DATA_DIR . '.block.php', $clientIp);
         ip_block_remove_from_file(IP_BLOCK_DATA_DIR . '.white.php', $clientIp);
+        ip_block_remove_history_ip($clientIp);
+        ip_block_purge_blocked_from_history();
         unset($failsData[$clientIp]);
     }
 
@@ -584,11 +695,7 @@ add_action('wp_login_failed', function($username) {
 
 add_action('wp_login', function($user_login, $user) {
     $cloudflareMode = ip_block_get_config()['cloudflare_mode'];
-    if ($cloudflareMode && !empty($_SERVER['HTTP_CF_CONNECTING_IP'])) {
-        $clientIp = $_SERVER['HTTP_CF_CONNECTING_IP'];
-    } else {
-        $clientIp = $_SERVER['REMOTE_ADDR'] ?? '127.0.0.1';
-    }
+    $clientIp = ip_block_get_client_ip($cloudflareMode);
 
     $failFile = IP_BLOCK_DATA_DIR . '.login-fails.php';
     if (!file_exists($failFile)) return;
@@ -678,6 +785,9 @@ if (!function_exists('ip_block_dashboard_page_html')) {
     function ip_block_dashboard_page_html() {
         if (!current_user_can('manage_options')) return;
 
+        // ブロック済みIPの履歴は残さず掃除する
+        ip_block_purge_blocked_from_history();
+
         if (isset($_POST['ip_action']) && isset($_POST['target_ip'])) {
             check_admin_referer('ip_block_action_nonce_action', 'ip_block_action_nonce');
             $target_ip = sanitize_text_field($_POST['target_ip']);
@@ -688,6 +798,7 @@ if (!function_exists('ip_block_dashboard_page_html')) {
                     ip_block_append_to_file(IP_BLOCK_DATA_DIR . '.block.php', $target_ip);
                     ip_block_remove_from_file(IP_BLOCK_DATA_DIR . '.white.php', $target_ip);
                     ip_block_remove_history_ip($target_ip);
+                    ip_block_purge_blocked_from_history();
                     echo '<div class="updated"><p><strong>IP <code>' . esc_html($target_ip) . '</code> をブロックリストに追加し、ホワイトリストから除外してアクセス履歴から削除しました。</strong></p></div>';
                 } elseif ($action_type === 'whitelist_add') {
                     ip_block_append_to_file(IP_BLOCK_DATA_DIR . '.white.php', $target_ip);
@@ -711,9 +822,9 @@ if (!function_exists('ip_block_dashboard_page_html')) {
                 $parts = explode(' ', $trimmed, 4);
                 if (count($parts) >= 4) {
                     list($ip, $timestamp, $count, $lastfile) = $parts;
-                    
-                    if ($ip === IP_BLOCK_SERVER_MEIP) {
-                        continue; 
+
+                    if ($ip === IP_BLOCK_SERVER_MEIP || check_block_list($ip)) {
+                        continue;
                     }
 
                     $active_accesses[] = [
@@ -731,7 +842,7 @@ if (!function_exists('ip_block_dashboard_page_html')) {
             <p>現在のレートリミット設定： <strong><?php echo (int)$config['time_window']; ?>秒</strong> の間に <strong><?php echo (int)$config['limit_count']; ?>回</strong> 以上のアクセスで自動ブロック</p>
             <p>現在のログイン失敗制限： <strong><?php echo (int)$config['login_limit_count']; ?>回</strong> 間違えると自動ブロック</p>
             <p><strong>サーバー自身のIP（自動除外中）:</strong> <code><?php echo esc_html(IP_BLOCK_SERVER_MEIP); ?></code></p>
-            
+
             <h2>📊 記録されているアクセス履歴</h2>
             <table class="wp-list-table widefat fixed striped" style="margin-top: 10px;">
                 <thead>
@@ -796,16 +907,18 @@ if (!function_exists('ip_block_settings_page_html')) {
 
         if (isset($_POST['ip_block_submit'])) {
             check_admin_referer('ip_block_settings_nonce');
-            
+
             $config = ip_block_get_config();
             $config['limit_count'] = max(1, (int)$_POST['limit_count']);
             $config['time_window'] = max(0.1, (float)$_POST['time_window']);
             $config['cloudflare_mode'] = isset($_POST['cloudflare_mode']) ? 1 : 0;
             $config['login_limit_count'] = max(1, (int)$_POST['login_limit_count']);
-            
+            $config['xmlrpc_auto_block'] = isset($_POST['xmlrpc_auto_block']) ? 1 : 0;
+            $config['rest_api_require_login'] = isset($_POST['rest_api_require_login']) ? 1 : 0;
+
             $new_mu_mode = isset($_POST['mu_plugin_mode']) ? 1 : 0;
             $config['mu_plugin_mode'] = $new_mu_mode;
-            
+
             ip_block_save_config($config);
 
             $mu_dir = defined('WPMU_PLUGIN_DIR') ? WPMU_PLUGIN_DIR : WP_CONTENT_DIR . '/mu-plugins';
@@ -813,7 +926,7 @@ if (!function_exists('ip_block_settings_page_html')) {
                 wp_mkdir_p($mu_dir);
             }
             $target_mu_file = $mu_dir . '/ip-block.php';
-            
+
             $mu_src_dir = $mu_dir . '/src';
             $source_src_dir = __DIR__ . '/src';
 
@@ -891,6 +1004,24 @@ if (!function_exists('ip_block_settings_page_html')) {
                         </td>
                     </tr>
                     <tr>
+                        <th scope="row">XML-RPC 自動ブロック</th>
+                        <td>
+                            <label for="xmlrpc_auto_block">
+                                <input name="xmlrpc_auto_block" type="checkbox" id="xmlrpc_auto_block" value="1" <?php checked($config['xmlrpc_auto_block'], 1); ?>>
+                                <code>xmlrpc.php</code> にアクセスしてきたIPを自動でブロックリストに追加して 403 で弾く（ホワイトリスト・サーバーIPは除外）
+                            </label>
+                        </td>
+                    </tr>
+                    <tr>
+                        <th scope="row">REST API 制限</th>
+                        <td>
+                            <label for="rest_api_require_login">
+                                <input name="rest_api_require_login" type="checkbox" id="rest_api_require_login" value="1" <?php checked($config['rest_api_require_login'], 1); ?>>
+                                ログイン済みユーザー・ホワイトリストIP以外からの REST API アクセスを拒否する（403）
+                            </label>
+                        </td>
+                    </tr>
+                    <tr>
                         <th scope="row">Cloudflare対応モード</th>
                         <td>
                             <label for="cloudflare_mode">
@@ -948,6 +1079,7 @@ if (!function_exists('ip_block_blacklist_page_html')) {
                 }
                 $final_content = "<?php exit; ?>\n" . (empty($rules) ? "" : implode("\n", $rules) . "\n");
                 file_put_contents($blockFile, $final_content, LOCK_EX);
+                ip_block_purge_blocked_from_history();
                 echo '<div class="updated"><p><strong>ブロックリストを保存しました！</strong></p></div>';
             }
         }
