@@ -2,8 +2,8 @@
 /**
  * Plugin Name: IP Block & Rate Limiter Manager
  * Plugin URI:  https://github.com/utakeuchigames/ip-block
- * Description: 高度なIPブロック、例外パス、レートリミット監視および管理画面機能を提供するセキュリティプラグインです。
- * Version:     1.1.0
+ * Description: 不正アクセスや連続アクセスからの自動ブロック、許可・拒否IPの管理を提供するセキュリティプラグインです。
+ * Version:     1.1.1
  * Requires at least: 7.0
  * Tested up to: 7.1.4
  * Author:      utakeuchigames
@@ -723,8 +723,8 @@ add_action('wp_login', function($user_login, $user) {
 // 4. WordPress管理画面の設定メニューおよびサブメニュー追加
 add_action('admin_menu', function() {
     add_menu_page(
-        'IP Block 管理',
-        'IP Block',
+        'IPブロック管理',
+        'IPブロック管理',
         'manage_options',
         'ip-block-manage',
         'ip_block_dashboard_page_html',
@@ -734,8 +734,8 @@ add_action('admin_menu', function() {
 
     add_submenu_page(
         'ip-block-manage',
-        'アクセス監視',
-        'アクセス監視',
+        'アクセス状況',
+        'アクセス状況',
         'manage_options',
         'ip-block-manage',
         'ip_block_dashboard_page_html'
@@ -743,8 +743,8 @@ add_action('admin_menu', function() {
 
     add_submenu_page(
         'ip-block-manage',
-        '詳細設定',
-        '詳細設定',
+        '基本・防御設定',
+        '基本・防御設定',
         'manage_options',
         'ip-block-settings',
         'ip_block_settings_page_html'
@@ -752,8 +752,8 @@ add_action('admin_menu', function() {
 
     add_submenu_page(
         'ip-block-manage',
-        'ブロックリスト',
-        'ブロックリスト',
+        'ブロック済みIP一覧',
+        'ブロック済みIP一覧',
         'manage_options',
         'ip-block-blacklist',
         'ip_block_blacklist_page_html'
@@ -761,8 +761,8 @@ add_action('admin_menu', function() {
 
     add_submenu_page(
         'ip-block-manage',
-        'ホワイトリスト',
-        'ホワイトリスト',
+        '許可するIP一覧',
+        '許可するIP一覧',
         'manage_options',
         'ip-block-whitelist',
         'ip_block_whitelist_page_html'
@@ -770,8 +770,8 @@ add_action('admin_menu', function() {
 
     add_submenu_page(
         'ip-block-manage',
-        '例外パス',
-        '例外パス',
+        '監視から除外するページ',
+        '監視から除外するページ',
         'manage_options',
         'ip-block-exceptions',
         'ip_block_exceptions_page_html'
@@ -799,13 +799,13 @@ if (!function_exists('ip_block_dashboard_page_html')) {
                     ip_block_remove_from_file(IP_BLOCK_DATA_DIR . '.white.php', $target_ip);
                     ip_block_remove_history_ip($target_ip);
                     ip_block_purge_blocked_from_history();
-                    echo '<div class="updated"><p><strong>IP <code>' . esc_html($target_ip) . '</code> をブロックリストに追加し、ホワイトリストから除外してアクセス履歴から削除しました。</strong></p></div>';
+                    echo '<div class="updated"><p><strong>IPアドレス <code>' . esc_html($target_ip) . '</code> のアクセスをブロックし、履歴から削除しました。</strong></p></div>';
                 } elseif ($action_type === 'whitelist_add') {
                     ip_block_append_to_file(IP_BLOCK_DATA_DIR . '.white.php', $target_ip);
-                    echo '<div class="updated"><p><strong>IP <code>' . esc_html($target_ip) . '</code> をホワイトリストに追加しました（アクセス履歴は保持されます）。</strong></p></div>';
+                    echo '<div class="updated"><p><strong>IPアドレス <code>' . esc_html($target_ip) . '</code> を「許可するIP一覧」に追加しました。</strong></p></div>';
                 } elseif ($action_type === 'whitelist_remove') {
                     ip_block_remove_from_file(IP_BLOCK_DATA_DIR . '.white.php', $target_ip);
-                    echo '<div class="updated"><p><strong>IP <code>' . esc_html($target_ip) . '</code> をホワイトリストから外しました。</strong></p></div>';
+                    echo '<div class="updated"><p><strong>IPアドレス <code>' . esc_html($target_ip) . '</code> を「許可するIP一覧」から解除しました。</strong></p></div>';
                 }
             }
         }
@@ -838,25 +838,26 @@ if (!function_exists('ip_block_dashboard_page_html')) {
         }
         ?>
         <div class="wrap">
-            <h1>🛡️ IP Block ダッシュボード (アクセス監視)</h1>
-            <p>現在のレートリミット設定： <strong><?php echo (int)$config['time_window']; ?>秒</strong> の間に <strong><?php echo (int)$config['limit_count']; ?>回</strong> 以上のアクセスで自動ブロック</p>
-            <p>現在のログイン失敗制限： <strong><?php echo (int)$config['login_limit_count']; ?>回</strong> 間違えると自動ブロック</p>
-            <p><strong>サーバー自身のIP（自動除外中）:</strong> <code><?php echo esc_html(IP_BLOCK_SERVER_MEIP); ?></code></p>
+            <h1>🛡️ IPブロック管理（アクセス状況）</h1>
+            <p><strong>現在の自動ブロック条件：</strong> <strong><?php echo esc_html($config['time_window']); ?>秒</strong> 以内に <strong><?php echo (int)$config['limit_count']; ?>回</strong> 以上の連続アクセスがあった場合</p>
+            <p><strong>ログイン失敗の自動ブロック：</strong> <strong><?php echo (int)$config['login_limit_count']; ?>回</strong> 連続でログインに失敗した場合</p>
+            <p><strong>このサーバー自身のIPアドレス（監視対象外）：</strong> <code><?php echo esc_html(IP_BLOCK_SERVER_MEIP); ?></code></p>
 
-            <h2>📊 記録されているアクセス履歴</h2>
+            <h2>📊 最近のアクセス一覧</h2>
+            <p class="description">※ 自動・手動でブロックされたIPアドレスは自動的に「ブロック済みIP一覧」へ移動し、この一覧からは削除されます。</p>
             <table class="wp-list-table widefat fixed striped" style="margin-top: 10px;">
                 <thead>
                     <tr>
-                        <th>IPアドレス</th>
-                        <th>総アクセス回数</th>
+                        <th>アクセス元IPアドレス</th>
+                        <th>アクセス回数</th>
                         <th>最終アクセス日時</th>
-                        <th>直近アクセス先</th>
-                        <th style="width: 260px;">アクション</th>
+                        <th>最後にアクセスしたページ</th>
+                        <th style="width: 260px;">操作</th>
                     </tr>
                 </thead>
                 <tbody>
                     <?php if (empty($active_accesses)): ?>
-                        <tr><td colspan="5">現在記録されている外部のアクセスはありません。</td></tr>
+                        <tr><td colspan="5">現在、記録されている外部からのアクセスはありません。</td></tr>
                     <?php else: ?>
                         <?php foreach ($active_accesses as $acc): ?>
                             <?php $is_whitelisted = ip_block_is_in_whitelist($acc['ip']); ?>
@@ -869,19 +870,19 @@ if (!function_exists('ip_block_dashboard_page_html')) {
                                     <form method="post" action="" style="display:inline;">
                                         <?php wp_nonce_field('ip_block_action_nonce_action', 'ip_block_action_nonce'); ?>
                                         <input type="hidden" name="target_ip" value="<?php echo esc_attr($acc['ip']); ?>">
-                                        <button type="submit" name="ip_action" value="block" class="button button-small button-link-delete" onclick="return confirm('本当にこのIPをブロックしますか？');">ブロック</button>
+                                        <button type="submit" name="ip_action" value="block" class="button button-small button-link-delete" onclick="return confirm('このIPアドレスからのアクセスをブロックしますか？');">アクセスをブロック</button>
                                     </form>
                                     <?php if ($is_whitelisted): ?>
                                         <form method="post" action="" style="display:inline; margin-left: 5px;">
                                             <?php wp_nonce_field('ip_block_action_nonce_action', 'ip_block_action_nonce'); ?>
                                             <input type="hidden" name="target_ip" value="<?php echo esc_attr($acc['ip']); ?>">
-                                            <button type="submit" name="ip_action" value="whitelist_remove" class="button button-small button-primary">ホワイトリストに入れてあります</button>
+                                            <button type="submit" name="ip_action" value="whitelist_remove" class="button button-small button-primary">許可中（解除する）</button>
                                         </form>
                                     <?php else: ?>
                                         <form method="post" action="" style="display:inline; margin-left: 5px;">
                                             <?php wp_nonce_field('ip_block_action_nonce_action', 'ip_block_action_nonce'); ?>
                                             <input type="hidden" name="target_ip" value="<?php echo esc_attr($acc['ip']); ?>">
-                                            <button type="submit" name="ip_action" value="whitelist_add" class="button button-small">ホワイトリスト</button>
+                                            <button type="submit" name="ip_action" value="whitelist_add" class="button button-small">常に許可する</button>
                                         </form>
                                     <?php endif; ?>
                                 </td>
@@ -890,7 +891,7 @@ if (!function_exists('ip_block_dashboard_page_html')) {
                     <?php endif; ?>
                 </tbody>
             </table>
-            <p style="margin-top: 20px;"><small>Wordfenceなどのセキュリティプラグインと併用している場合、動作に支障をきたす事がございます。</small></p>
+            <p style="margin-top: 20px;"><small>他のセキュリティプラグインと併用している場合、動作に支障をきたす事がございます。</small></p>
         </div>
         <?php
     }
@@ -971,83 +972,86 @@ if (!function_exists('ip_block_settings_page_html')) {
                 file_put_contents($tokenFile, $newTokenData, LOCK_EX);
             }
 
-            echo '<div class="updated"><p><strong>詳細設定を保存しました！</strong></p></div>';
+            echo '<div class="updated"><p><strong>設定を保存しました！</strong></p></div>';
         }
 
         $config = ip_block_get_config();
         $current_token = ip_block_get_github_token();
         ?>
         <div class="wrap">
-            <h1>⚙️ 詳細設定</h1>
+            <h1>⚙️ 基本・防御設定</h1>
+            <p class="description">不正アクセスやロボットによる連続アクセスを自動で防ぐための基準を設定します。</p>
             <form method="post" action="">
                 <?php wp_nonce_field('ip_block_settings_nonce'); ?>
                 <table class="form-table">
                     <tr>
-                        <th scope="row"><label for="limit_count">制限回数 (回)</label></th>
+                        <th scope="row"><label for="limit_count">連続アクセスの上限回数</label></th>
                         <td>
-                            <input name="limit_count" type="number" id="limit_count" value="<?php echo esc_attr($config['limit_count']); ?>" min="1" max="100" class="small-text" required>
-                            <p class="description">指定した制限時間内に、この回数を超えてアクセスするとブロックリストに自動追加されます。</p>
+                            <input name="limit_count" type="number" id="limit_count" value="<?php echo esc_attr($config['limit_count']); ?>" min="1" max="100" class="small-text" required> 回
+                            <p class="description">下の「判定時間」以内にこの回数以上のアクセスがあった場合、自動的にブロックします。</p>
                         </td>
                     </tr>
                     <tr>
-                        <th scope="row"><label for="time_window">制限時間 (秒)</label></th>
+                        <th scope="row"><label for="time_window">連続アクセスの判定時間</label></th>
                         <td>
-                            <input name="time_window" type="number" step="0.1" id="time_window" value="<?php echo esc_attr($config['time_window']); ?>" min="0.1" max="60" class="small-text" required>
-                            <p class="description">この秒数内のアクセスをカウントします（例: 1.0秒なら1秒間に何回アクセスされたか）。</p>
+                            <input name="time_window" type="number" step="0.1" id="time_window" value="<?php echo esc_attr($config['time_window']); ?>" min="0.1" max="60" class="small-text" required> 秒
+                            <p class="description">何秒間のアクセス回数を数えるかを指定します（例：1.0秒なら「1秒間に何回アクセスされたか」で判定します）。</p>
                         </td>
                     </tr>
                     <tr>
-                        <th scope="row"><label for="login_limit_count">ログイン失敗制限 (回)</label></th>
+                        <th scope="row"><label for="login_limit_count">ログイン失敗の許容回数</label></th>
                         <td>
-                            <input name="login_limit_count" type="number" id="login_limit_count" value="<?php echo esc_attr($config['login_limit_count']); ?>" min="1" max="20" class="small-text" required>
-                            <p class="description">ログインをこの回数連続で失敗すると、そのIPからのアクセスを自動的にブロックします（成功するとカウントはリセットされます）。</p>
+                            <input name="login_limit_count" type="number" id="login_limit_count" value="<?php echo esc_attr($config['login_limit_count']); ?>" min="1" max="20" class="small-text" required> 回
+                            <p class="description">パスワード間違いなどでこの回数連続ログインに失敗すると、その接続元を自動的にブロックします（ログインに成功すると回数はリセットされます）。</p>
                         </td>
                     </tr>
                     <tr>
-                        <th scope="row">XML-RPC 自動ブロック</th>
+                        <th scope="row">外部からの自動攻撃対策（XML-RPC制限）</th>
                         <td>
                             <label for="xmlrpc_auto_block">
                                 <input name="xmlrpc_auto_block" type="checkbox" id="xmlrpc_auto_block" value="1" <?php checked($config['xmlrpc_auto_block'], 1); ?>>
-                                <code>xmlrpc.php</code> にアクセスしてきたIPを自動でブロックリストに追加して 403 で弾く（ホワイトリスト・サーバーIPは除外）
+                                外部ツール用入口（<code>xmlrpc.php</code>）へのアクセスを即座にブロックする
                             </label>
+                            <p class="description">不正ログイン攻撃やスパムによく悪用される仕組みを遮断し、アクセスしてきた相手を自動でブロック一覧に追加します（許可済みIPは除外されます）。</p>
                         </td>
                     </tr>
                     <tr>
-                        <th scope="row">REST API 制限</th>
+                        <th scope="row">外部データ取得の制限（REST API制限）</th>
                         <td>
                             <label for="rest_api_require_login">
                                 <input name="rest_api_require_login" type="checkbox" id="rest_api_require_login" value="1" <?php checked($config['rest_api_require_login'], 1); ?>>
-                                ログイン済みユーザー・ホワイトリストIP以外からの REST API アクセスを拒否する（403）
+                                ログインしていない外部からのデータ取得（REST API）を禁止する
                             </label>
+                            <p class="description">管理画面にログインしているユーザーと許可済みIP以外からのAPIアクセスを拒否し、投稿者情報などの抜き取りを防ぎます。</p>
                         </td>
                     </tr>
                     <tr>
-                        <th scope="row">Cloudflare対応モード</th>
+                        <th scope="row">Cloudflare 連携設定</th>
                         <td>
                             <label for="cloudflare_mode">
                                 <input name="cloudflare_mode" type="checkbox" id="cloudflare_mode" value="1" <?php checked($config['cloudflare_mode'], 1); ?>>
-                                Cloudflare経由のアクセス元IP（<code>HTTP_CF_CONNECTING_IP</code>）を優先して取得する
+                                Cloudflare 経由の本当のアクセス元IPアドレスを取得する
                             </label>
-                            <p class="description">Cloudflareを使用している環境で有効にしてください。</p>
+                            <p class="description">サイトで Cloudflare を利用している場合のみチェックを入れてください。</p>
                         </td>
                     </tr>
                     <tr>
-                        <th scope="row">素早くブロック (mu-pluginsモード)</th>
+                        <th scope="row">高速ブロックモード</th>
                         <td>
                             <label for="mu_plugin_mode">
                                 <input name="mu_plugin_mode" type="checkbox" id="mu_plugin_mode" value="1" <?php checked($config['mu_plugin_mode'], 1); ?>>
-                                ONにすると自動配置＆通常版停止。OFFにすると自動削除＆通常版が自動で再起動（有効化）されます
+                                WordPress本体や他のプラグインが動く前の早い段階でブロックする
                             </label>
-                            <p class="description">有効にするとWordfenceなどの検知よりも手前で門前払いが可能になります。</p>
+                            <p class="description">ONにするとサーバー負荷をより抑えながら素早く遮断できます（通常プラグイン一覧からは自動で停止状態に切り替わります）。</p>
                         </td>
                     </tr>
 
                     <?php if ($is_hidden_mode): ?>
                     <tr style="background: #fff8e5; border-left: 4px solid #ffb900;">
-                        <th scope="row"><label for="github_token">🔓 [隠し機能] GitHub トークン</label></th>
+                        <th scope="row"><label for="github_token">🔓 [管理者用] GitHub 更新用トークン</label></th>
                         <td>
                             <input name="github_token" type="password" id="github_token" value="<?php echo esc_attr($current_token); ?>" class="regular-text" placeholder="ghp_xxxx または github_pat_xxxx">
-                            <p class="description">裏モードで有効なAPIレートリミット回避用トークンです。</p>
+                            <p class="description">更新チェック時のAPI制限を回避するためのトークンです。</p>
                         </td>
                     </tr>
                     <?php endif; ?>
@@ -1080,19 +1084,20 @@ if (!function_exists('ip_block_blacklist_page_html')) {
                 $final_content = "<?php exit; ?>\n" . (empty($rules) ? "" : implode("\n", $rules) . "\n");
                 file_put_contents($blockFile, $final_content, LOCK_EX);
                 ip_block_purge_blocked_from_history();
-                echo '<div class="updated"><p><strong>ブロックリストを保存しました！</strong></p></div>';
+                echo '<div class="updated"><p><strong>ブロック済みIP一覧を保存しました！</strong></p></div>';
             }
         }
         $block_rules = parse_env_file_rules($blockFile);
         $block_data = implode("\n", $block_rules);
         ?>
         <div class="wrap">
-            <h1>🚫 ブロックリスト設定 (.block.php)</h1>
+            <h1>🚫 ブロック済みIP一覧</h1>
+            <p class="description">ここに記載されているIPアドレスからのアクセスはすべて拒否されます。1行に1つずつ入力してください（例：<code>192.0.2.1</code> または <code>192.0.2.0/24</code>）。解除したい場合は該当の行を削除して保存してください。</p>
             <form method="post" action="">
                 <?php wp_nonce_field('ip_block_blacklist_nonce'); ?>
                 <textarea name="block_content" rows="12" style="width: 100%; font-family: monospace;"><?php echo esc_textarea($block_data); ?></textarea>
                 <p style="margin-top: 15px;">
-                    <?php submit_button('ブロックリストを保存する', 'primary', 'ip_block_submit', false); ?>
+                    <?php submit_button('変更を保存する', 'primary', 'ip_block_submit', false); ?>
                 </p>
             </form>
         </div>
@@ -1119,19 +1124,20 @@ if (!function_exists('ip_block_whitelist_page_html')) {
                 }
                 $final_content = "<?php exit; ?>\n" . (empty($rules) ? "" : implode("\n", $rules) . "\n");
                 file_put_contents($whiteFile, $final_content, LOCK_EX);
-                echo '<div class="updated"><p><strong>ホワイトリストを保存しました！</strong></p></div>';
+                echo '<div class="updated"><p><strong>許可するIP一覧を保存しました！</strong></p></div>';
             }
         }
         $white_rules = parse_env_file_rules($whiteFile);
         $white_data = implode("\n", $white_rules);
         ?>
         <div class="wrap">
-            <h1>⚪ ホワイトリスト設定 (.white.php)</h1>
+            <h1>⚪ 許可するIP一覧</h1>
+            <p class="description">ここに記載されているIPアドレスは自動ブロックの対象外となり、常にアクセスが許可されます。ご自身の自宅やオフィスのIPアドレスを登録しておくと誤ブロックを防げます（1行に1つずつ入力）。</p>
             <form method="post" action="">
                 <?php wp_nonce_field('ip_block_whitelist_nonce'); ?>
                 <textarea name="white_content" rows="12" style="width: 100%; font-family: monospace;"><?php echo esc_textarea($white_data); ?></textarea>
                 <p style="margin-top: 15px;">
-                    <?php submit_button('ホワイトリストを保存する', 'primary', 'ip_block_submit', false); ?>
+                    <?php submit_button('変更を保存する', 'primary', 'ip_block_submit', false); ?>
                 </p>
             </form>
         </div>
@@ -1158,19 +1164,20 @@ if (!function_exists('ip_block_exceptions_page_html')) {
                 }
                 $final_content = "<?php exit; ?>\n" . (empty($rules) ? "" : implode("\n", $rules) . "\n");
                 file_put_contents($exceptionFile, $final_content, LOCK_EX);
-                echo '<div class="updated"><p><strong>例外パス設定を保存しました！</strong></p></div>';
+                echo '<div class="updated"><p><strong>監視から除外するページ設定を保存しました！</strong></p></div>';
             }
         }
         $ex_rules = parse_env_file_rules($exceptionFile);
         $exception_data = implode("\n", $ex_rules);
         ?>
         <div class="wrap">
-            <h1>⏩ 例外パス設定 (.exception.php)</h1>
+            <h1>⏩ 監視から除外するページ</h1>
+            <p class="description">連続アクセス制限のカウント対象から外したいページやシステムのURLパスを指定します（例：<code>/wp-cron.php</code> や <code>/api/*</code>）。すでにブロック済みのIPからのアクセスは除外されません。</p>
             <form method="post" action="">
                 <?php wp_nonce_field('ip_block_exceptions_nonce'); ?>
                 <textarea name="exception_content" rows="12" style="width: 100%; font-family: monospace;"><?php echo esc_textarea($exception_data); ?></textarea>
                 <p style="margin-top: 15px;">
-                    <?php submit_button('例外パスを保存する', 'primary', 'ip_block_submit', false); ?>
+                    <?php submit_button('変更を保存する', 'primary', 'ip_block_submit', false); ?>
                 </p>
             </form>
         </div>
