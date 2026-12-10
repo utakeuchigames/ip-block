@@ -3,7 +3,7 @@
  * Plugin Name: IP Block & Rate Limiter Manager
  * Plugin URI:  https://github.com/utakeuchigames/ip-block
  * Description: 不正アクセスや連続アクセスからの自動ブロック、許可・拒否IPの管理を提供するセキュリティプラグインです。
- * Version:     1.1.3
+ * Version:     1.1.4
  * Requires at least: 7.0
  * Tested up to: 7.1.4
  * Author:      utakeuchigames
@@ -276,7 +276,7 @@ if (!function_exists('ip_block_save_rule_list')) {
 }
 
 /**
- * + / ✖︎ で増殖する input リストのUIとJSを描画する共通関数
+ * + / × で増殖する input リストのUIとJSを描画する共通関数
  */
 if (!function_exists('ip_block_render_repeater_inputs')) {
     function ip_block_render_repeater_inputs($input_name, $items, $placeholder = '') {
@@ -308,6 +308,7 @@ if (!function_exists('ip_block_render_repeater_inputs')) {
                 height: 30px;
                 line-height: 1;
                 padding: 0 8px;
+                font-size: 15px;
                 cursor: pointer;
             }
             .ip-block-repeater-actions {
@@ -318,7 +319,7 @@ if (!function_exists('ip_block_render_repeater_inputs')) {
             <?php foreach ($items as $val): ?>
                 <div class="ip-block-repeater-row">
                     <input type="text" name="<?php echo esc_attr($input_name); ?>[]" value="<?php echo esc_attr($val); ?>" placeholder="<?php echo esc_attr($placeholder); ?>" class="regular-text">
-                    <button type="button" class="button ip-block-remove-btn" title="この項目を削除">✖︎</button>
+                    <button type="button" class="button ip-block-remove-btn" title="この項目を削除">×</button>
                 </div>
             <?php endforeach; ?>
         </div>
@@ -349,7 +350,7 @@ if (!function_exists('ip_block_render_repeater_inputs')) {
                 removeBtn.type = 'button';
                 removeBtn.className = 'button ip-block-remove-btn';
                 removeBtn.title = 'この項目を削除';
-                removeBtn.textContent = '✖︎';
+                removeBtn.textContent = '×';
 
                 row.appendChild(input);
                 row.appendChild(removeBtn);
@@ -1214,7 +1215,7 @@ if (!function_exists('ip_block_blacklist_page_html')) {
         ?>
         <div class="wrap">
             <h1>🚫 ブロック済みIP一覧</h1>
-            <p class="description">ここに記載されているIPアドレスからのアクセスはすべて拒否されます（例：<code>192.0.2.1</code> または <code>192.0.2.0/24</code>）。「＋ 追加」で入力欄を増やし、「✖︎」で削除できます。</p>
+            <p class="description">ここに記載されているIPアドレスからのアクセスはすべて拒否されます（例：<code>192.0.2.1</code> または <code>192.0.2.0/24</code>）。「＋ 追加」で入力欄を増やし、「×」で削除できます。</p>
             <form method="post" action="">
                 <?php wp_nonce_field('ip_block_blacklist_nonce'); ?>
                 <?php ip_block_render_repeater_inputs('block_items', $block_rules, '例: 192.0.2.1 または 192.0.2.0/24'); ?>
@@ -1243,7 +1244,7 @@ if (!function_exists('ip_block_whitelist_page_html')) {
         ?>
         <div class="wrap">
             <h1>⚪ 許可するIP一覧</h1>
-            <p class="description">ここに記載されているIPアドレスは自動ブロックの対象外となり、常にアクセスが許可されます。「＋ 追加」で入力欄を増やし、「✖︎」で削除できます。</p>
+            <p class="description">ここに記載されているIPアドレスは自動ブロックの対象外となり、常にアクセスが許可されます。「＋ 追加」で入力欄を増やし、「×」で削除できます。</p>
             <form method="post" action="">
                 <?php wp_nonce_field('ip_block_whitelist_nonce'); ?>
                 <?php ip_block_render_repeater_inputs('white_items', $white_rules, '例: 203.0.113.10 または 203.0.113.0/24'); ?>
@@ -1272,7 +1273,7 @@ if (!function_exists('ip_block_exceptions_page_html')) {
         ?>
         <div class="wrap">
             <h1>⏩ 監視から除外するページ</h1>
-            <p class="description">連続アクセス制限のカウント対象から外したいページやシステムのURLパスを指定します（例：<code>/wp-cron.php</code> や <code>/api/*</code>）。「＋ 追加」で入力欄を増やし、「✖︎」で削除できます。</p>
+            <p class="description">連続アクセス制限のカウント対象から外したいページやシステムのURLパスを指定します（例：<code>/wp-cron.php</code> や <code>/api/*</code>）。「＋ 追加」で入力欄を増やし、「×」で削除できます。</p>
             <form method="post" action="">
                 <?php wp_nonce_field('ip_block_exceptions_nonce'); ?>
                 <?php ip_block_render_repeater_inputs('exception_items', $ex_rules, '例: /wp-cron.php または /api/*'); ?>
