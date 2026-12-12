@@ -3,7 +3,7 @@
  * Plugin Name: IP Block & Rate Limiter Manager
  * Plugin URI:  https://github.com/utakeuchigames/ip-block
  * Description: 不正アクセスや連続アクセスからの自動ブロック、許可・拒否IPの管理を提供するセキュリティプラグインです。
- * Version:     1.1.4
+ * Version:     1.1.5
  * Requires at least: 7.0
  * Tested up to: 7.1.4
  * Author:      utakeuchigames
@@ -21,19 +21,49 @@ if (!defined('IP_BLOCK_DATA_DIR')) {
     define('IP_BLOCK_DATA_DIR', $upload_dir['basedir'] . '/ip-block-data/');
 }
 
-// === muモード時のフラグ事前チェック（フラグが立っていなければ関数を作らずに終了） ===
+// === muモード判定（.config.php の MU_PLUGIN_MODE=1 を確認） ===
 $mu_dir = defined('WPMU_PLUGIN_DIR') ? WPMU_PLUGIN_DIR : WP_CONTENT_DIR . '/mu-plugins';
-if (strpos(__FILE__, $mu_dir) === 0) {
-    $configFile = IP_BLOCK_DATA_DIR . '.config.php';
-    $mu_mode_active = false;
-    if (file_exists($configFile)) {
-        $config_content = file_get_contents($configFile);
-        if (preg_match('/MU_PLUGIN_MODE\s*=\s*1/', $config_content)) {
-            $mu_mode_active = true;
-        }
+$is_running_as_mu = (strpos(__FILE__, $mu_dir) === 0);
+$configFile_boot = IP_BLOCK_DATA_DIR . '.config.php';
+$mu_mode_active = false;
+if (file_exists($configFile_boot)) {
+    $config_content_boot = file_get_contents($configFile_boot);
+    if (preg_match('/MU_PLUGIN_MODE\s*=\s*1/', $config_content_boot)) {
+        $mu_mode_active = true;
     }
+}
+
+if ($is_running_as_mu) {
     if (!$mu_mode_active) {
         return; // フラグが立っていないので関数もフックも一切登録しない
+    }
+} else {
+    // 通常プラグイン側：muモードがONの間は有効化を禁止して重複実行を防ぐ
+    register_activation_hook(__FILE__, function () {
+        $cfg = IP_BLOCK_DATA_DIR . '.config.php';
+        if (file_exists($cfg) && preg_match('/MU_PLUGIN_MODE\s*=\s*1/', file_get_contents($cfg))) {
+            if (!function_exists('deactivate_plugins')) {
+                require_once ABSPATH . 'wp-admin/includes/plugin.php';
+            }
+            deactivate_plugins(plugin_basename(__FILE__), true);
+            wp_die(
+                '高速ブロックモード（mu-plugins）が有効になっているため、通常プラグイン版は有効化できません。',
+                '有効化制限',
+                ['back_link' => true]
+            );
+        }
+    });
+
+    if ($mu_mode_active) {
+        add_action('admin_init', function () {
+            if (!function_exists('deactivate_plugins')) {
+                require_once ABSPATH . 'wp-admin/includes/plugin.php';
+            }
+            if (is_plugin_active(plugin_basename(__FILE__))) {
+                deactivate_plugins(plugin_basename(__FILE__), true);
+            }
+        }, 1);
+        return; // muモード側が動くため通常プラグイン側はここで終了
     }
 }
 
@@ -129,6 +159,42 @@ if (!function_exists('ip_block_save_config')) {
         file_put_contents($configFile, $content, LOCK_EX);
     }
 }
+
+// === muモード有効時：通常プラグイン（ip-block/ip-block.php）の有効化をブロック ===
+add_filter('pre_update_option_active_plugins', function ($value) {
+    $config = ip_block_get_config();
+    if (!empty($config['mu_plugin_mode']) && is_array($value)) {
+        $target = 'ip-block/ip-block.php';
+        if (in_array($target, $value, true)) {
+            $value = array_values(array_diff($value, [$target]));
+        }
+    }
+    return $value;
+}, 10, 1);
+
+add_action('activate_ip-block/ip-block.php', function () {
+    $config = ip_block_get_config();
+    if (!empty($config['mu_plugin_mode'])) {
+        if (!function_exists('deactivate_plugins')) {
+            require_once ABSPATH . 'wp-admin/includes/plugin.php';
+        }
+        deactivate_plugins('ip-block/ip-block.php', true);
+        wp_die(
+            '高速ブロックモード（mu-plugins）が有効になっているため、通常プラグイン版は有効化できません。',
+            '有効化制限',
+            ['back_link' => true]
+        );
+    }
+}, 1);
+
+add_filter('plugin_action_links_ip-block/ip-block.php', function ($actions) {
+    $config = ip_block_get_config();
+    if (!empty($config['mu_plugin_mode'])) {
+        unset($actions['activate']);
+        $actions['mu_locked'] = '<span style="color:#646970;">高速ブロックモード稼働中（有効化不可）</span>';
+    }
+    return $actions;
+}, 20);
 
 /**
  * 自作の ip-get.php を叩いてサーバー自身のグローバルIPを自動取得する関数
@@ -1065,6 +1131,10 @@ if (!function_exists('ip_block_settings_page_html')) {
             $mu_src_dir = $mu_dir . '/src';
             $source_src_dir = __DIR__ . '/src';
 
+            if (!function_exists('deactivate_plugins') || !function_exists('activate_plugin')) {
+                require_once ABSPATH . 'wp-admin/includes/plugin.php';
+            }
+
             if ($new_mu_mode === 1) {
                 $source_code = file_get_contents(__FILE__);
                 $modified_code = str_replace(
@@ -1082,7 +1152,7 @@ if (!function_exists('ip_block_settings_page_html')) {
                 }
 
                 if (is_plugin_active('ip-block/ip-block.php')) {
-                    deactivate_plugins('ip-block/ip-block.php');
+                    deactivate_plugins('ip-block/ip-block.php', true);
                 }
             } else {
                 if (file_exists($target_mu_file)) {
@@ -1176,7 +1246,7 @@ if (!function_exists('ip_block_settings_page_html')) {
                                 <input name="mu_plugin_mode" type="checkbox" id="mu_plugin_mode" value="1" <?php checked($config['mu_plugin_mode'], 1); ?>>
                                 WordPress本体や他のプラグインが動く前の早い段階でブロックする
                             </label>
-                            <p class="description">ONにするとサーバー負荷をより抑えながら素早く遮断できます（通常プラグイン一覧からは自動で停止状態に切り替わります）。</p>
+                            <p class="description">ONにするとサーバー負荷をより抑えながら素早く遮断できます（通常プラグイン一覧からは自動で停止状態に切り替わり、有効化もロックされます）。</p>
                         </td>
                     </tr>
 
