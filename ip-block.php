@@ -3,7 +3,7 @@
  * Plugin Name: IP Block & Rate Limiter Manager
  * Plugin URI:  https://github.com/utakeuchigames/ip-block
  * Description: 不正アクセスや連続アクセスからの自動ブロック、許可・拒否IPの管理を提供するセキュリティプラグインです。
- * Version:     1.1.4
+ * Version:     1.1.5.1
  * Requires at least: 7.0
  * Tested up to: 7.1.4
  * Author:      utakeuchigames
@@ -21,19 +21,49 @@ if (!defined('IP_BLOCK_DATA_DIR')) {
     define('IP_BLOCK_DATA_DIR', $upload_dir['basedir'] . '/ip-block-data/');
 }
 
-// === muモード時のフラグ事前チェック（フラグが立っていなければ関数を作らずに終了） ===
+// === muモード判定（.config.php の MU_PLUGIN_MODE=1 を確認） ===
 $mu_dir = defined('WPMU_PLUGIN_DIR') ? WPMU_PLUGIN_DIR : WP_CONTENT_DIR . '/mu-plugins';
-if (strpos(__FILE__, $mu_dir) === 0) {
-    $configFile = IP_BLOCK_DATA_DIR . '.config.php';
-    $mu_mode_active = false;
-    if (file_exists($configFile)) {
-        $config_content = file_get_contents($configFile);
-        if (preg_match('/MU_PLUGIN_MODE\s*=\s*1/', $config_content)) {
-            $mu_mode_active = true;
-        }
+$is_running_as_mu = (strpos(__FILE__, $mu_dir) === 0);
+$configFile_boot = IP_BLOCK_DATA_DIR . '.config.php';
+$mu_mode_active = false;
+if (file_exists($configFile_boot)) {
+    $config_content_boot = file_get_contents($configFile_boot);
+    if (preg_match('/MU_PLUGIN_MODE\s*=\s*1/', $config_content_boot)) {
+        $mu_mode_active = true;
     }
+}
+
+if ($is_running_as_mu) {
     if (!$mu_mode_active) {
         return; // フラグが立っていないので関数もフックも一切登録しない
+    }
+} else {
+    // 通常プラグイン側：muモードがONの間は有効化を禁止して重複実行を防ぐ
+    register_activation_hook(__FILE__, function () {
+        $cfg = IP_BLOCK_DATA_DIR . '.config.php';
+        if (file_exists($cfg) && preg_match('/MU_PLUGIN_MODE\s*=\s*1/', file_get_contents($cfg))) {
+            if (!function_exists('deactivate_plugins')) {
+                require_once ABSPATH . 'wp-admin/includes/plugin.php';
+            }
+            deactivate_plugins(plugin_basename(__FILE__), true);
+            wp_die(
+                '高速ブロックモード（mu-plugins）が有効になっているため、通常プラグイン版は有効化できません。',
+                '有効化制限',
+                ['back_link' => true]
+            );
+        }
+    });
+
+    if ($mu_mode_active) {
+        add_action('admin_init', function () {
+            if (!function_exists('deactivate_plugins')) {
+                require_once ABSPATH . 'wp-admin/includes/plugin.php';
+            }
+            if (is_plugin_active(plugin_basename(__FILE__))) {
+                deactivate_plugins(plugin_basename(__FILE__), true);
+            }
+        }, 1);
+        return; // muモード側が動くため通常プラグイン側はここで終了
     }
 }
 
@@ -46,6 +76,19 @@ if (!file_exists(IP_BLOCK_DATA_DIR)) {
 }
 
 /**
+ * IP表記の正規化（空白除去・IPv4射影IPv6対応）
+ */
+if (!function_exists('ip_block_normalize_ip')) {
+    function ip_block_normalize_ip($ip) {
+        $ip = trim((string)$ip);
+        if (strpos($ip, '::ffff:') === 0) {
+            $ip = substr($ip, 7);
+        }
+        return $ip;
+    }
+}
+
+/**
  * 現在のクライアントIPを取得する共通関数
  */
 if (!function_exists('ip_block_get_client_ip')) {
@@ -55,9 +98,9 @@ if (!function_exists('ip_block_get_client_ip')) {
             $cloudflareMode = $config['cloudflare_mode'];
         }
         if ($cloudflareMode && !empty($_SERVER['HTTP_CF_CONNECTING_IP'])) {
-            return $_SERVER['HTTP_CF_CONNECTING_IP'];
+            return ip_block_normalize_ip($_SERVER['HTTP_CF_CONNECTING_IP']);
         }
-        return $_SERVER['REMOTE_ADDR'] ?? '127.0.0.1';
+        return ip_block_normalize_ip($_SERVER['REMOTE_ADDR'] ?? '127.0.0.1');
     }
 }
 
@@ -129,6 +172,42 @@ if (!function_exists('ip_block_save_config')) {
         file_put_contents($configFile, $content, LOCK_EX);
     }
 }
+
+// === muモード有効時：通常プラグイン（ip-block/ip-block.php）の有効化をブロック ===
+add_filter('pre_update_option_active_plugins', function ($value) {
+    $config = ip_block_get_config();
+    if (!empty($config['mu_plugin_mode']) && is_array($value)) {
+        $target = 'ip-block/ip-block.php';
+        if (in_array($target, $value, true)) {
+            $value = array_values(array_diff($value, [$target]));
+        }
+    }
+    return $value;
+}, 10, 1);
+
+add_action('activate_ip-block/ip-block.php', function () {
+    $config = ip_block_get_config();
+    if (!empty($config['mu_plugin_mode'])) {
+        if (!function_exists('deactivate_plugins')) {
+            require_once ABSPATH . 'wp-admin/includes/plugin.php';
+        }
+        deactivate_plugins('ip-block/ip-block.php', true);
+        wp_die(
+            '高速ブロックモード（mu-plugins）が有効になっているため、通常プラグイン版は有効化できません。',
+            '有効化制限',
+            ['back_link' => true]
+        );
+    }
+}, 1);
+
+add_filter('plugin_action_links_ip-block/ip-block.php', function ($actions) {
+    $config = ip_block_get_config();
+    if (!empty($config['mu_plugin_mode'])) {
+        unset($actions['activate']);
+        $actions['mu_locked'] = '<span style="color:#646970;">高速ブロックモード稼働中（有効化不可）</span>';
+    }
+    return $actions;
+}, 20);
 
 /**
  * 自作の ip-get.php を叩いてサーバー自身のグローバルIPを自動取得する関数
@@ -388,32 +467,46 @@ if (!function_exists('ip_block_render_repeater_inputs')) {
 }
 
 /**
- * IPアドレスまたはCIDRにマッチするか判定
+ * IPアドレスまたはCIDRにマッチするか判定（IPv4/IPv6対応）
  */
 if (!function_exists('ip_in_cidr')) {
     function ip_in_cidr($ip, $range) {
-        if ($ip === $range) {
-            return true;
-        }
+        $ip = ip_block_normalize_ip($ip);
+        $range = trim((string)$range);
+        if ($ip === '' || $range === '') return false;
+        if ($ip === $range) return true;
+
         if (strpos($range, '/') === false) {
-            return false;
+            return inet_pton($ip) !== false && inet_pton($range) !== false && inet_pton($ip) === inet_pton($range);
         }
-        list($subnet, $bits) = explode('/', $range);
+
+        list($subnet, $bits) = explode('/', $range, 2);
+        $subnet = ip_block_normalize_ip($subnet);
         $bits = (int)$bits;
-        if ($bits < 0 || $bits > 32) {
+
+        $ip_bin = @inet_pton($ip);
+        $subnet_bin = @inet_pton($subnet);
+        if ($ip_bin === false || $subnet_bin === false || strlen($ip_bin) !== strlen($subnet_bin)) {
             return false;
         }
 
-        $ip = long2ip(ip2long($ip));
-        $subnet = long2ip(ip2long($subnet));
-        if ($ip === false || $subnet === false) {
+        $max_bits = strlen($ip_bin) * 8;
+        if ($bits < 0 || $bits > $max_bits) return false;
+        if ($bits === 0) return true;
+
+        $full_bytes = intdiv($bits, 8);
+        $rem_bits = $bits % 8;
+
+        if ($full_bytes > 0 && substr($ip_bin, 0, $full_bytes) !== substr($subnet_bin, 0, $full_bytes)) {
             return false;
         }
-        $ip_long = ip2long($ip);
-        $subnet_long = ip2long($subnet);
-        $mask = ($bits === 0) ? 0 : (~0 << (32 - $bits));
-        $subnet_long &= $mask;
-        return ($ip_long & $mask) === $subnet_long;
+        if ($rem_bits > 0) {
+            $mask = (0xFF << (8 - $rem_bits)) & 0xFF;
+            if ((ord($ip_bin[$full_bytes]) & $mask) !== (ord($subnet_bin[$full_bytes]) & $mask)) {
+                return false;
+            }
+        }
+        return true;
     }
 }
 
@@ -422,7 +515,9 @@ if (!function_exists('ip_in_cidr')) {
  */
 if (!function_exists('check_white_list')) {
     function check_white_list($ip) {
-        if ($ip === IP_BLOCK_SERVER_MEIP) {
+        $ip = ip_block_normalize_ip($ip);
+        $server_ip = ip_block_normalize_ip(IP_BLOCK_SERVER_MEIP);
+        if ($ip !== '' && $ip === $server_ip) {
             return true;
         }
 
@@ -476,7 +571,8 @@ if (!function_exists('check_block_list')) {
  */
 if (!function_exists('ip_block_append_to_file')) {
     function ip_block_append_to_file($filepath, $ip) {
-        if ($ip === IP_BLOCK_SERVER_MEIP) return;
+        $ip = ip_block_normalize_ip($ip);
+        if ($ip === ip_block_normalize_ip(IP_BLOCK_SERVER_MEIP)) return;
 
         $rules = parse_env_file_rules($filepath);
 
@@ -604,8 +700,10 @@ add_action('init', function() {
 
     $clientIp = ip_block_get_client_ip($cloudflareMode);
 
+    // ホワイトリストは最優先で即抜ける（ブロック・レート制限・履歴記録をスキップ）
     if (check_white_list($clientIp)) {
         $accesscheck = true;
+        return;
     }
 
     if (check_block_list($clientIp)) {
@@ -712,11 +810,8 @@ add_action('init', function() {
     }
     file_put_contents($historyFile, implode("\n", $historyOutput) . "\n", LOCK_EX);
 
-    if (check_white_list($clientIp)) {
-        return;
-    }
     $accesscheck = true;
-});
+}, 1);
 
 // --- 2.5. xmlrpc.php（叩いたらブロック＆403）と REST API（ログイン以外拒否） ---
 add_filter('xmlrpc_enabled', function($enabled) {
@@ -724,12 +819,6 @@ add_filter('xmlrpc_enabled', function($enabled) {
     $clientIp = ip_block_get_client_ip($config['cloudflare_mode']);
     if (check_white_list($clientIp)) {
         return $enabled;
-    }
-    if (!empty($config['xmlrpc_auto_block'])) {
-        ip_block_append_to_file(IP_BLOCK_DATA_DIR . '.block.php', $clientIp);
-        ip_block_remove_from_file(IP_BLOCK_DATA_DIR . '.white.php', $clientIp);
-        ip_block_remove_history_ip($clientIp);
-        ip_block_purge_blocked_from_history();
     }
     return false;
 }, 1);
@@ -1065,6 +1154,10 @@ if (!function_exists('ip_block_settings_page_html')) {
             $mu_src_dir = $mu_dir . '/src';
             $source_src_dir = __DIR__ . '/src';
 
+            if (!function_exists('deactivate_plugins') || !function_exists('activate_plugin')) {
+                require_once ABSPATH . 'wp-admin/includes/plugin.php';
+            }
+
             if ($new_mu_mode === 1) {
                 $source_code = file_get_contents(__FILE__);
                 $modified_code = str_replace(
@@ -1082,7 +1175,7 @@ if (!function_exists('ip_block_settings_page_html')) {
                 }
 
                 if (is_plugin_active('ip-block/ip-block.php')) {
-                    deactivate_plugins('ip-block/ip-block.php');
+                    deactivate_plugins('ip-block/ip-block.php', true);
                 }
             } else {
                 if (file_exists($target_mu_file)) {
@@ -1176,7 +1269,7 @@ if (!function_exists('ip_block_settings_page_html')) {
                                 <input name="mu_plugin_mode" type="checkbox" id="mu_plugin_mode" value="1" <?php checked($config['mu_plugin_mode'], 1); ?>>
                                 WordPress本体や他のプラグインが動く前の早い段階でブロックする
                             </label>
-                            <p class="description">ONにするとサーバー負荷をより抑えながら素早く遮断できます（通常プラグイン一覧からは自動で停止状態に切り替わります）。</p>
+                            <p class="description">ONにするとサーバー負荷をより抑えながら素早く遮断できます（通常プラグイン一覧からは自動で停止状態に切り替わり、有効化もロックされます）。</p>
                         </td>
                     </tr>
 
